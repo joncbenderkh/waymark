@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -45,7 +46,13 @@ func (u *Updater) Run(ctx context.Context, records []config.Record) int {
 	return failed
 }
 
-func (u *Updater) update(ctx context.Context, logger *slog.Logger, record config.Record) error {
+func (u *Updater) update(ctx context.Context, logger *slog.Logger, record config.Record) (err error) {
+	// A crash in a provider package must not stop the other records.
+	defer func() {
+		if crash := recover(); crash != nil {
+			err = fmt.Errorf("crash: %v\n%s", crash, debug.Stack())
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
 
@@ -65,22 +72,30 @@ func (u *Updater) update(ctx context.Context, logger *slog.Logger, record config
 	}
 	live := matching(all, record)
 
-	if check(live, record, addr) == nil {
+	ttl, anyTTL := wantedTTL(live, record)
+	want := libdns.Address{Name: record.Name, TTL: ttl, IP: addr}
+	if check(live, want.RR(), anyTTL) == nil {
 		logger.Info("unchanged", "address", addr)
 		return nil
 	}
+	if len(live) > 1 {
+		logger.Warn("several records have this name and type; the provider may refuse to replace them with one", "records", len(live))
+	}
 
-	want := libdns.Address{Name: record.Name, TTL: wantedTTL(live, record), IP: addr}
 	logger = logger.With("from", describe(live), "to", describe([]libdns.RR{want.RR()}))
 	if u.DryRun {
 		logger.Info("would update")
 		return nil
 	}
+	logger.Info("updating")
 	stored, err := p.SetRecords(ctx, zone, []libdns.Record{want})
 	if err != nil {
 		return fmt.Errorf("write record: %w", err)
 	}
-	if err := check(matching(stored, record), record, addr); err != nil {
+	if err := check(matching(stored, record), want.RR(), anyTTL); err != nil {
+		if record.TTL != nil {
+			err = fmt.Errorf("%w; if only the ttl differs, the provider manages it, as Cloudflare does for proxied records: remove ttl from the config", err)
+		}
 		return fmt.Errorf("the provider did not store the record as asked: %w", err)
 	}
 	logger.Info("updated")
@@ -98,31 +113,30 @@ func matching(records []libdns.Record, record config.Record) []libdns.RR {
 	return found
 }
 
-// check says how the live records differ from what the config asks for.
-func check(live []libdns.RR, record config.Record, addr netip.Addr) error {
+// check says how the live records differ from the wanted one.
+func check(live []libdns.RR, want libdns.RR, anyTTL bool) error {
 	if len(live) != 1 {
 		return fmt.Errorf("found %d records instead of 1", len(live))
 	}
-	if live[0].Data != addr.String() {
-		return fmt.Errorf("address is %s instead of %s", live[0].Data, addr)
+	if live[0].Data != want.Data {
+		return fmt.Errorf("address is %s instead of %s", live[0].Data, want.Data)
 	}
-	if record.TTL != nil && live[0].TTL != time.Duration(*record.TTL) {
-		return fmt.Errorf("ttl is %s instead of %s; if the provider manages it, as Cloudflare does for proxied records, remove ttl from the config",
-			live[0].TTL, time.Duration(*record.TTL))
+	if !anyTTL && live[0].TTL != want.TTL {
+		return fmt.Errorf("ttl is %s instead of %s", live[0].TTL, want.TTL)
 	}
 	return nil
 }
 
-// wantedTTL keeps the live TTL unless the config sets one. It is zero for a new
-// record without a configured TTL, which leaves the choice to the provider.
-func wantedTTL(live []libdns.RR, record config.Record) time.Duration {
+// wantedTTL keeps the live TTL unless the config sets one. For a new record
+// without a configured TTL the choice is the provider's, so any will do.
+func wantedTTL(live []libdns.RR, record config.Record) (ttl time.Duration, anyTTL bool) {
 	switch {
 	case record.TTL != nil:
-		return time.Duration(*record.TTL)
+		return time.Duration(*record.TTL), false
 	case len(live) > 0:
-		return live[0].TTL
+		return live[0].TTL, false
 	default:
-		return 0
+		return 0, true
 	}
 }
 

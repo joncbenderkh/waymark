@@ -31,10 +31,17 @@ const (
 )
 
 func main() {
-	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+	updater := update.Updater{
+		Provider: update.Once(func(name string) (provider.Provider, error) {
+			return provider.New(name, credential.Get)
+		}),
+		Address: address.Lookup,
+	}
+	os.Exit(run(context.Background(), updater, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// run takes the updater without its logger and dry-run setting, which it adds.
+func run(ctx context.Context, updater update.Updater, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("waymark", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", defaultConfigPath, "path to the config file")
@@ -68,14 +75,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 
-	updater := update.Updater{
-		Provider: update.Once(func(name string) (provider.Provider, error) {
-			return provider.New(name, credential.Get)
-		}),
-		Address: address.Lookup,
-		Logger:  logger,
-		DryRun:  *dryRun,
-	}
+	updater.Logger = logger
+	updater.DryRun = *dryRun
 	if failed := updater.Run(ctx, cfg.Records); failed > 0 {
 		logger.Error("some records are not up to date", "failed", failed, "records", len(cfg.Records))
 		return exitFailure

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/libdns/libdns"
@@ -116,6 +117,10 @@ func TestRun(t *testing.T) {
 		{name: "changed ttl", live: []libdns.RR{a("host", newAddress, time.Hour)}, ttl: fiveMinutes, want: []libdns.RR{a("host", newAddress, 5*time.Minute)}, wantWrites: 1, wantLog: "msg=updated"},
 		{name: "missing record", want: []libdns.RR{a("host", newAddress, 0)}, wantWrites: 1, wantLog: "from=none"},
 		{name: "several records become one", live: []libdns.RR{a("host", oldAddress, time.Hour), a("host", newAddress, time.Hour)}, want: []libdns.RR{a("host", newAddress, time.Hour)}, wantWrites: 1, wantLog: "msg=updated"},
+		{name: "dry run warns about several records", live: []libdns.RR{a("host", oldAddress, time.Hour), a("host", newAddress, time.Hour)}, dryRun: true, want: []libdns.RR{a("host", oldAddress, time.Hour), a("host", newAddress, time.Hour)}, wantLog: "may refuse"},
+		{name: "provider changes an unconfigured ttl", live: []libdns.RR{a("host", oldAddress, time.Hour)}, fixedTTL: time.Minute, want: []libdns.RR{a("host", newAddress, time.Minute)}, wantWrites: 1, wantFailed: 1, wantLog: "ttl is 1m0s instead of 1h0m0s"},
+		{name: "provider changes a zero ttl", live: []libdns.RR{a("host", oldAddress, 0)}, fixedTTL: time.Minute, want: []libdns.RR{a("host", newAddress, time.Minute)}, wantWrites: 1, wantFailed: 1, wantLog: "ttl is 1m0s instead of 0s"},
+		{name: "new record takes the provider's ttl", fixedTTL: time.Minute, want: []libdns.RR{a("host", newAddress, time.Minute)}, wantWrites: 1, wantLog: "msg=updated"},
 		{name: "dry run", live: []libdns.RR{a("host", oldAddress, time.Hour)}, dryRun: true, want: []libdns.RR{a("host", oldAddress, time.Hour)}, wantLog: `msg="would update"`},
 		{name: "provider keeps its own ttl", live: []libdns.RR{a("host", oldAddress, time.Second)}, ttl: fiveMinutes, fixedTTL: time.Second, want: []libdns.RR{a("host", newAddress, time.Second)}, wantWrites: 1, wantFailed: 1, wantLog: "remove ttl from the config"},
 	}
@@ -136,6 +141,12 @@ func TestRun(t *testing.T) {
 			}
 			if !strings.Contains(log.String(), tt.wantLog) {
 				t.Errorf("log = %s, want it to contain %q", &log, tt.wantLog)
+			}
+			if tt.wantWrites > 0 && !strings.Contains(log.String(), "msg=updating") {
+				t.Errorf("log = %s, want the change even if it fails", &log)
+			}
+			if tt.ttl == nil && strings.Contains(log.String(), "remove ttl") {
+				t.Errorf("log = %s, want no advice about a ttl that is not configured", &log)
 			}
 		})
 	}
@@ -178,6 +189,62 @@ func TestRunContinuesAfterFailure(t *testing.T) {
 	if !strings.Contains(log.String(), "record=first.example.com") {
 		t.Errorf("log = %s, want it to name the failed record", &log)
 	}
+}
+
+type crashingProvider struct{ provider.Provider }
+
+func (crashingProvider) GetRecords(context.Context, string) ([]libdns.Record, error) {
+	panic("divide by zero")
+}
+
+func TestRunContinuesAfterCrash(t *testing.T) {
+	f := &fakeProvider{}
+	var log bytes.Buffer
+	u := updater(f, &log)
+	u.Provider = func(name string) (provider.Provider, error) {
+		if name == "crashing" {
+			return crashingProvider{}, nil
+		}
+		return f, nil
+	}
+	crashing := record("first", nil)
+	crashing.Provider = "crashing"
+	if failed := u.Run(t.Context(), []config.Record{crashing, record("second", nil)}); failed != 1 {
+		t.Errorf("failed = %d, want 1", failed)
+	}
+	if f.writes != 1 {
+		t.Errorf("writes = %d, want the second record written", f.writes)
+	}
+	if !strings.Contains(log.String(), "crash: divide by zero") || !strings.Contains(log.String(), "update_test.go") {
+		t.Errorf("log = %s, want the crash and its stack", &log)
+	}
+}
+
+func TestRunLimitsTheTimePerRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeProvider{}
+		u := updater(f, new(bytes.Buffer))
+		find := u.Address
+		u.Address = func(ctx context.Context, source config.Source) (netip.Addr, error) {
+			if source.Interface == "hangs" {
+				<-ctx.Done()
+				return netip.Addr{}, ctx.Err()
+			}
+			time.Sleep(recordTimeout / 2)
+			if err := ctx.Err(); err != nil {
+				return netip.Addr{}, err
+			}
+			return find(ctx, source)
+		}
+		hanging := record("first", nil)
+		hanging.Source.Interface = "hangs"
+		if failed := u.Run(t.Context(), []config.Record{hanging, record("second", nil)}); failed != 1 {
+			t.Errorf("failed = %d, want 1", failed)
+		}
+		if f.writes != 1 {
+			t.Errorf("writes = %d, want the second record written", f.writes)
+		}
+	})
 }
 
 func TestRunLeavesRecordsAloneWithoutKnowingBoth(t *testing.T) {
