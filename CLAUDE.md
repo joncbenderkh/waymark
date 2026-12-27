@@ -46,7 +46,8 @@ parts that do not exist yet: the systemd units and Route 53.
 ### Providers
 
 - Build on [libdns](https://github.com/libdns/libdns). Core code depends only on
-  its `RecordGetter` and `RecordSetter` interfaces, never on a concrete provider.
+  its `RecordGetter` and `RecordSetter` interfaces plus waymark's own
+  `NameServers` method, never on a concrete provider.
 - Cloudflare (`github.com/libdns/cloudflare`) ships first. Route 53
   (`github.com/libdns/route53`) is the expected second provider.
 - A registry maps the provider name in the config to a constructor. Adding a
