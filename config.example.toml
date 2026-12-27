@@ -1,7 +1,7 @@
 # waymark configuration. Credentials never go in this file: waymark reads the
 # Cloudflare API token from the systemd credential "cloudflare-api-token" or the
-# environment variable CLOUDFLARE_API_TOKEN. Limit the token to the one zone, with
-# the permissions Zone / Zone / Read and Zone / DNS / Edit.
+# environment variable CLOUDFLARE_API_TOKEN. The README lists the few permissions
+# the token needs.
 
 [[records]]
 name = "host"            # relative to the zone; "@" is the zone itself
