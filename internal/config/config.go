@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,13 @@ const (
 // TypeA is the only record type supported so far.
 const TypeA = "A"
 
+// Limits set by RFC 1035 and, for the TTL, RFC 2181.
+const (
+	maxLabelLength  = 63
+	maxDomainLength = 253
+	maxTTL          = (1<<31 - 1) * time.Second
+)
+
 // Config is the whole config file.
 type Config struct {
 	Records []Record `toml:"records"`
@@ -37,10 +45,36 @@ type Record struct {
 	Name string `toml:"name"`
 	Zone string `toml:"zone"`
 	Type string `toml:"type"`
-	// TTL is zero when the record's current TTL should be kept.
-	TTL      time.Duration `toml:"ttl"`
-	Provider string        `toml:"provider"`
-	Source   Source        `toml:"source"`
+	// TTL is nil when the record's current TTL should be kept.
+	TTL      *TTL   `toml:"ttl"`
+	Provider string `toml:"provider"`
+	Source   Source `toml:"source"`
+}
+
+// TTL is a record's time to live, written in the file as a duration string.
+type TTL time.Duration
+
+// UnmarshalTOML accepts only strings: the decoder would read a bare 300 as
+// nanoseconds, where DNS users expect seconds.
+func (t *TTL) UnmarshalTOML(value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("ttl %v must be a string such as \"5m\" or \"300s\"", value)
+	}
+	duration, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("ttl: %w", err)
+	}
+	*t = TTL(duration)
+	return nil
+}
+
+func (t TTL) validate() error {
+	duration := time.Duration(t)
+	if duration <= 0 || duration > maxTTL || duration%time.Second != 0 {
+		return fmt.Errorf("ttl %s must be whole seconds, from 1s to %ds", duration, maxTTL/time.Second)
+	}
+	return nil
 }
 
 // Source selects a record's address.
@@ -57,12 +91,8 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if unknown := meta.Undecoded(); len(unknown) > 0 {
-		keys := make([]string, len(unknown))
-		for i, key := range unknown {
-			keys[i] = key.String()
-		}
-		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	if unknown := unknownKeys(meta); len(unknown) > 0 {
+		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(unknown, ", "))
 	}
 	cfg.normalize()
 	if err := cfg.validate(); err != nil {
@@ -71,14 +101,46 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// unknownKeys lists the keys that are not spelled exactly as documented. The
+// decoder ignores case, so "name" and "Name" would otherwise set the same field
+// in random order.
+func unknownKeys(meta toml.MetaData) []string {
+	var unknown []string
+	for _, key := range meta.Undecoded() {
+		unknown = append(unknown, key.String())
+	}
+	for _, key := range meta.Keys() {
+		if name := key.String(); strings.ContainsFunc(name, notInKey) && !slices.Contains(unknown, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	return unknown
+}
+
+// notInKey reports characters that no documented key, dotted path included, has.
+func notInKey(c rune) bool {
+	return (c < 'a' || c > 'z') && c != '.'
+}
+
 // normalize gives names that DNS treats as equal one spelling.
 func (c *Config) normalize() {
 	for i := range c.Records {
 		r := &c.Records[i]
-		r.Name = strings.ToLower(r.Name)
-		r.Zone = strings.ToLower(strings.TrimSuffix(r.Zone, "."))
+		r.Name = lowerASCII(r.Name)
+		r.Zone = lowerASCII(strings.TrimSuffix(r.Zone, "."))
 		r.Type = strings.ToUpper(r.Type)
 	}
+}
+
+// lowerASCII leaves other characters for validation to reject: some of them,
+// such as the Kelvin sign, have an ASCII letter as their lowercase form.
+func lowerASCII(s string) string {
+	return strings.Map(func(c rune) rune {
+		if c >= 'A' && c <= 'Z' {
+			return c + 'a' - 'A'
+		}
+		return c
+	}, s)
 }
 
 func (c *Config) validate() error {
@@ -92,8 +154,10 @@ func (c *Config) validate() error {
 	var errs []error
 	for i, r := range c.Records {
 		number := i + 1
-		if err := r.validate(); err != nil {
-			errs = append(errs, fmt.Errorf("record %d: %w", number, err))
+		if problems := r.validate(); len(problems) > 0 {
+			for _, err := range problems {
+				errs = append(errs, fmt.Errorf("record %d: %w", number, err))
+			}
 			continue
 		}
 		key := recordKey{r.Name, r.Zone, r.Type}
@@ -106,34 +170,93 @@ func (c *Config) validate() error {
 	return errors.Join(errs...)
 }
 
-func (r Record) validate() error {
+func (r Record) validate() []error {
 	var errs []error
-	for _, field := range []struct{ key, value string }{
-		{"name", r.Name},
-		{"zone", r.Zone},
-		{"type", r.Type},
-		{"provider", r.Provider},
-	} {
-		if field.value == "" {
-			errs = append(errs, fmt.Errorf("%s is required", field.key))
+	present := func(key, value string) bool {
+		err := requireText(key, value)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return err == nil
+	}
+
+	hasName, hasZone := present("name", r.Name), present("zone", r.Zone)
+	if hasName && hasZone {
+		if err := validateDomain(r.Name, r.Zone); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if r.Zone != "" {
-		name := strings.TrimSuffix(r.Name, ".")
-		if name == r.Zone || strings.HasSuffix(name, "."+r.Zone) || name != r.Name {
-			errs = append(errs, fmt.Errorf("name %q must be relative to the zone", r.Name))
-		}
-	}
-	if r.Type != "" && r.Type != TypeA {
+	if present("type", r.Type) && r.Type != TypeA {
 		errs = append(errs, fmt.Errorf("type %q is not supported; use %q", r.Type, TypeA))
 	}
-	if r.TTL < 0 || r.TTL%time.Second != 0 {
-		errs = append(errs, fmt.Errorf("ttl %s must be a positive number of whole seconds", r.TTL))
+	present("provider", r.Provider)
+	if r.TTL != nil {
+		if err := r.TTL.validate(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if err := r.Source.validate(); err != nil {
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	return errs
+}
+
+func requireText(key, value string) error {
+	switch strings.TrimSpace(value) {
+	case "":
+		return fmt.Errorf("%s is required", key)
+	case value:
+		return nil
+	default:
+		return fmt.Errorf("%s %q has surrounding spaces", key, value)
+	}
+}
+
+// validateDomain checks a record name and the zone it is relative to.
+func validateDomain(name, zone string) error {
+	if err := validateLabels(zone); err != nil {
+		return fmt.Errorf("zone %q: %w", zone, err)
+	}
+	if name == "@" {
+		return nil
+	}
+	if name == zone || strings.HasSuffix(name, "."+zone) || strings.HasSuffix(name, ".") {
+		return fmt.Errorf("name %q must be relative to the zone", name)
+	}
+	if name != "*" {
+		if err := validateLabels(strings.TrimPrefix(name, "*.")); err != nil {
+			return fmt.Errorf("name %q: %w", name, err)
+		}
+	}
+	if len(name)+len(".")+len(zone) > maxDomainLength {
+		return fmt.Errorf("name %q with its zone is longer than %d characters", name, maxDomainLength)
+	}
+	return nil
+}
+
+func validateLabels(domain string) error {
+	if len(domain) > maxDomainLength {
+		return fmt.Errorf("longer than %d characters", maxDomainLength)
+	}
+	for label := range strings.SplitSeq(domain, ".") {
+		if label == "" {
+			return errors.New("empty label")
+		}
+		if len(label) > maxLabelLength {
+			return fmt.Errorf("label %q is longer than %d characters", label, maxLabelLength)
+		}
+		if strings.ContainsFunc(label, notInLabel) {
+			return fmt.Errorf("label %q may hold only letters, digits, hyphens and underscores", label)
+		}
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return fmt.Errorf("label %q starts or ends with a hyphen", label)
+		}
+	}
+	return nil
+}
+
+func notInLabel(c rune) bool {
+	return (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_'
 }
 
 func (s Source) validate() error {
@@ -141,9 +264,7 @@ func (s Source) validate() error {
 	case "":
 		return errors.New("source.kind is required")
 	case SourceInterface:
-		if s.Interface == "" {
-			return fmt.Errorf("source.interface is required when source.kind is %q", s.Kind)
-		}
+		return requireText("source.interface", s.Interface)
 	case SourcePublic:
 		if s.Interface != "" {
 			return fmt.Errorf("source.interface has no effect when source.kind is %q", s.Kind)

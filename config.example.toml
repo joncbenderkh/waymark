@@ -4,7 +4,7 @@
 name = "host"            # relative to the zone; "@" is the zone itself
 zone = "example.com"
 type = "A"
-ttl = "5m"               # optional; leave it out to keep the record's current TTL
+ttl = "5m"               # a duration string; leave it out to keep the record's current TTL
 provider = "cloudflare"
 source = { kind = "interface", interface = "eth0" }
 

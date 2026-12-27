@@ -41,7 +41,7 @@ func TestLoadExample(t *testing.T) {
 		Name:     "host",
 		Zone:     "example.com",
 		Type:     TypeA,
-		TTL:      5 * time.Minute,
+		TTL:      new(TTL(5 * time.Minute)),
 		Provider: "cloudflare",
 		Source:   Source{Kind: SourceInterface, Interface: "eth0"},
 	}}
@@ -93,6 +93,29 @@ func TestLoadRejects(t *testing.T) {
 		{"unsupported type", replace(`"A"`, `"AAAA"`), "not supported"},
 		{"negative ttl", replace(`"5m"`, `"-5m"`), "whole seconds"},
 		{"fractional ttl", replace(`"5m"`, `"1500ms"`), "whole seconds"},
+		{"integer ttl", replace(`"5m"`, "300"), `must be a string such as "5m"`},
+		{"large integer ttl", replace(`"5m"`, "3600000000000"), `must be a string such as "5m"`},
+		{"malformed ttl", replace(`"5m"`, `"soon"`), "invalid duration"},
+		{"zero ttl", replace(`"5m"`, `"0s"`), "whole seconds"},
+		{"ttl above the DNS limit", replace(`"5m"`, `"2147483648s"`), "whole seconds"},
+		{"key in another case", replace(`name = "host"`, "name = \"host\"\nName = \"other\""), "unknown keys: records.Name"},
+		{"space in name", replace(`"host"`, `"my host"`), "may hold only"},
+		{"empty label in name", replace(`"host"`, `"a..b"`), "empty label"},
+		{"misplaced wildcard", replace(`"host"`, `"a.*"`), "may hold only"},
+		{"empty label in zone", replace(`"example.com"`, `"example.com.."`), "empty label"},
+		{"space in zone", replace(`"example.com"`, `"my example.com"`), "may hold only"},
+		{"leading hyphen", replace(`"host"`, `"-host"`), "starts or ends with a hyphen"},
+		{"trailing hyphen in zone", replace(`"example.com"`, `"example-.com"`), "starts or ends with a hyphen"},
+		{"long label", replace(`"host"`, `"`+strings.Repeat("a", 64)+`"`), "longer than 63"},
+		{"long domain", replace(`"host"`, `"`+strings.Repeat("a.", 122)+`a"`), "longer than 253"},
+		{"spaces around name", replace(`"host"`, `"host "`), "surrounding spaces"},
+		{"spaces around provider", replace(`"cloudflare"`, `" cloudflare"`), "surrounding spaces"},
+		{"spaces around interface", replace(`"eth0"`, `"eth0 "`), "surrounding spaces"},
+		{"Kelvin sign in name", replace(`"host"`, "\"\u212Aube\""), "may hold only"},
+		{"long s in key", replace("source =", "\"\u017Fource\" = { kind = \"public\" }\nsource ="), "unknown keys: records."},
+		{"blank provider", replace(`"cloudflare"`, `" "`), "provider is required"},
+		{"blank interface", replace(`"eth0"`, `" "`), "source.interface is required"},
+		{"record number on every error", replace(`"A"`, `"MX"`) + replace(`"host"`, `""`) + strings.Replace(replace(`"host"`, `""`), `"A"`, `"MX"`, 1), "record 3: name is required\nrecord 3: type"},
 		{"missing source", replace(`source = { kind = "interface", interface = "eth0" }`, ""), "source.kind is required"},
 		{"unknown source", replace(`kind = "interface"`, `kind = "guess"`), "is unknown"},
 		{"missing interface", replace(`, interface = "eth0"`, ""), "source.interface is required"},
@@ -109,6 +132,29 @@ func TestLoadRejects(t *testing.T) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoadAcceptsNames(t *testing.T) {
+	for _, name := range []string{"@", "*", "*.lab", "a.b", "_srv", "xn--bcher-kva"} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := load(t, strings.Replace(validRecord, `"host"`, `"`+name+`"`, 1)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestLoadReportsBlankValueOnce(t *testing.T) {
+	_, err := load(t, strings.Replace(validRecord, `"A"`, `" "`, 1))
+	if err == nil || strings.Count(err.Error(), "type") != 1 {
+		t.Errorf("error = %v, want one problem with the type", err)
+	}
+}
+
+func TestLoadAcceptsLongestTTL(t *testing.T) {
+	if _, err := load(t, strings.Replace(validRecord, `"5m"`, `"2147483647s"`, 1)); err != nil {
+		t.Error(err)
 	}
 }
 
