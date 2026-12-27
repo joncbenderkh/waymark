@@ -17,7 +17,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version: "1.27.x"  # bump with release.yml and golangci-lint
+          check-latest: true
       - name: Build
         run: go build -trimpath -o waymark .
       - name: Test
