@@ -20,8 +20,13 @@ requirements here:
 
 ## Status
 
-Not scaffolded yet: this repository holds only `LICENSE` and this file. The
-design below is the starting point, not a description of existing code.
+Scaffolded: the command loads and validates its config file, then exits non-zero
+because updating records is not implemented yet. The design below also covers
+parts that do not exist yet.
+
+- `main.go`: flags, exit codes and the `version` constant.
+- `internal/config`: the config file's types, loading and validation.
+- `config.example.toml`: the documented example; tests load it.
 
 ## Decisions
 
@@ -60,7 +65,9 @@ design below is the starting point, not a description of existing code.
 
 ### Configuration and secrets
 
-- A config file lists the records: name, zone, type, TTL, provider and source.
+- A TOML config file (default `/etc/waymark/config.toml`) lists the records:
+  name, zone, type, TTL, provider and source. Names are relative to the zone, as
+  in libdns. A missing TTL means the record's current TTL is kept.
 - Credentials never go in that file. Read them from systemd credentials
   (`LoadCredential=`, `$CREDENTIALS_DIRECTORY`), with environment variables as
   the fallback. Never log them.
@@ -92,7 +99,14 @@ design below is the starting point, not a description of existing code.
 
 ## Commands
 
-None yet. Record the build, test and lint commands here when scaffolding.
+```sh
+CGO_ENABLED=0 go build -trimpath -o waymark .   # build
+go test ./...                                   # test
+golangci-lint run                               # lint (v2)
+```
+
+CI runs the same three. To release, set `version` in `main.go`, merge, then push
+the matching tag (`v0.1.0`); the release workflow refuses a tag that differs.
 
 ## Workflow
 
