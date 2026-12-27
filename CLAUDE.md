@@ -20,8 +20,8 @@ requirements here:
 
 ## Status
 
-The command updates A records through Cloudflare. The design below also covers
-parts that do not exist yet: the systemd units and Route 53.
+The command updates A records through Cloudflare, started by a systemd timer. The
+design below also covers a part that does not exist yet: Route 53.
 
 - `main.go`: flags, exit codes and the `version` constant.
 - `internal/config`: the config file's types, loading and validation.
@@ -30,6 +30,8 @@ parts that do not exist yet: the systemd units and Route 53.
 - `internal/provider`: the registry, and one file per provider.
 - `internal/update`: the core logic, tested against an in-memory fake.
 - `config.example.toml`: the documented example; tests load it.
+- `systemd/`: the service and the timer.
+- `README.md`: the install steps.
 
 ## Decisions
 
@@ -88,7 +90,7 @@ parts that do not exist yet: the systemd units and Route 53.
   in libdns. A TTL is a duration string such as `"5m"`; a missing one means the
   record's current TTL is kept.
 - Credentials never go in that file. Read them from systemd credentials
-  (`LoadCredential=`, `$CREDENTIALS_DIRECTORY`), with environment variables as
+  (`ImportCredential=`, `$CREDENTIALS_DIRECTORY`), with environment variables as
   the fallback. Never log them.
 - Document the least privilege needed: for Cloudflare, an API token limited to
   the one zone.
@@ -107,6 +109,12 @@ parts that do not exist yet: the systemd units and Route 53.
 - Ship `waymark.service` (`Type=oneshot`, sandboxed, `DynamicUser=yes`) and
   `waymark.timer` (`OnBootSec=`, `OnUnitActiveSec=`, `RandomizedDelaySec=`).
 - Order the service after `network-online.target`.
+- The service takes the token with `ImportCredential=` (systemd 254), which finds
+  it encrypted or plain in the credential stores. No setting in the unit depends
+  on the form used.
+- The sandbox must keep `AF_NETLINK`: Go reads interface addresses over it.
+- The units live in `systemd/`. CI checks them with `systemd-analyze verify`, and
+  the release attaches them.
 
 ## Testing
 
@@ -122,9 +130,11 @@ parts that do not exist yet: the systemd units and Route 53.
 CGO_ENABLED=0 go build -trimpath -o waymark .   # build
 go test ./...                                   # test
 golangci-lint run                               # lint (v2.16 or later)
+# units; the binary must be installed at the path in ExecStart=
+systemd-analyze verify --recursive-errors=no systemd/waymark.service systemd/waymark.timer
 ```
 
-CI runs the same three. Both workflows pin the Go minor version: bump them
+CI runs the same four. Both workflows pin the Go minor version: bump them
 together, along with golangci-lint in `ci.yml`.
 
 To release, set `version` in `main.go`, merge, then push the matching tag

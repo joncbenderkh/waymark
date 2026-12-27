@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[Unit]
+Description=Point DNS records at this host's current address
+Documentation=https://github.com/joncbenderkh/waymark
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/waymark
+# A run that hangs would also keep the timer from starting the next one. waymark
+# handles records one after the other, each with its own time limit, so leave room
+# for many.
+TimeoutStartSec=1h
+# Found in /etc/credstore or, encrypted, in /etc/credstore.encrypted, in that
+# order.
+ImportCredential=cloudflare-api-token
+
+DynamicUser=yes
+UMask=0077
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+# Interface addresses are read over netlink.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
