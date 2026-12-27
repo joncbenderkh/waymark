@@ -23,6 +23,6 @@ jobs:
       - name: Test
         run: go test ./...
       - name: Lint
-        uses: golangci/golangci-lint-action@v10
+        uses: golangci/golangci-lint-action@v10.0.0  # no floating v10 tag
         with:
           version: v2.16
