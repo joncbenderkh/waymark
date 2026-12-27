@@ -20,12 +20,16 @@ requirements here:
 
 ## Status
 
-Scaffolded: the command loads and validates its config file, then exits non-zero
-because updating records is not implemented yet. The design below also covers
-parts that do not exist yet.
+The command updates A records through Cloudflare. The design below also covers
+parts that do not exist yet: the check that the provider is authoritative for
+the zone, the systemd units, and Route 53.
 
 - `main.go`: flags, exit codes and the `version` constant.
 - `internal/config`: the config file's types, loading and validation.
+- `internal/address`: the address sources.
+- `internal/credential`: secrets from systemd credentials or the environment.
+- `internal/provider`: the registry, and one file per provider.
+- `internal/update`: the core logic, tested against an in-memory fake.
 - `config.example.toml`: the documented example; tests load it.
 
 ## Decisions
@@ -52,12 +56,20 @@ parts that do not exist yet.
   configured names and types.
 - Check how each provider treats settings such as TTL and Cloudflare's proxied
   flag before relying on them; an update must not silently change them.
+- Cloudflare: the libdns package lists the whole zone and fails on any record it
+  cannot parse, so `internal/provider/cloudflare.go` limits listings to A
+  records. Extend that filter when adding AAAA.
+- Cloudflare: updates leave out the proxied flag, so it stays as it is; a test
+  guards this. Cloudflare writes an automatic TTL as 1 second, and proxied records
+  always have it: any other configured TTL cannot be met there, and waymark
+  reports a failure.
 
 ### Address sources
 
 - `interface`: the address of a named network interface. This is the primary use
   case, including private LAN addresses, so private ranges are valid.
 - `public`: the address seen by an external service, for hosts behind NAT.
+  It asks `api.ipify.org` directly over IPv4, never through a proxy.
 - Read interfaces through Go's `net` package; do not shell out to `ip`.
 - Skip loopback and link-local addresses. Support A first and keep the types
   ready for AAAA.

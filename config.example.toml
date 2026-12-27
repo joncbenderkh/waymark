@@ -1,14 +1,19 @@
-# waymark configuration. Credentials never go in this file.
+# waymark configuration. Credentials never go in this file: waymark reads the
+# Cloudflare API token from the systemd credential "cloudflare-api-token" or the
+# environment variable CLOUDFLARE_API_TOKEN. Limit the token to the one zone, with
+# the permissions Zone / Zone / Read and Zone / DNS / Edit.
 
 [[records]]
 name = "host"            # relative to the zone; "@" is the zone itself
 zone = "example.com"
 type = "A"
-ttl = "5m"               # a duration string; leave it out to keep the record's current TTL
+ttl = "5m"               # a duration string; leave it out to keep the current TTL
+                         # and for records proxied by Cloudflare, where
+                         # "1s" stands for an automatic TTL
 provider = "cloudflare"
 source = { kind = "interface", interface = "eth0" }
 
-# For a host behind NAT, use the address an external service sees:
+# For a host behind NAT, use the address an external service (api.ipify.org) sees:
 #
 # [[records]]
 # name = "@"

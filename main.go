@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,7 +12,11 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/joncbenderkh/waymark/internal/address"
 	"github.com/joncbenderkh/waymark/internal/config"
+	"github.com/joncbenderkh/waymark/internal/credential"
+	"github.com/joncbenderkh/waymark/internal/provider"
+	"github.com/joncbenderkh/waymark/internal/update"
 )
 
 // version is the source of truth for releases; the release tag mirrors it.
@@ -25,18 +30,22 @@ const (
 	exitUsage
 )
 
-// errNotImplemented keeps a scaffold build from reporting success for work it
-// did not do.
-var errNotImplemented = errors.New("updating records is not implemented yet")
-
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	updater := update.Updater{
+		Provider: update.Once(func(name string) (provider.Provider, error) {
+			return provider.New(name, credential.Get)
+		}),
+		Address: address.Lookup,
+	}
+	os.Exit(run(context.Background(), updater, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// run takes the updater without its logger and dry-run setting, which it adds.
+func run(ctx context.Context, updater update.Updater, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("waymark", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", defaultConfigPath, "path to the config file")
+	dryRun := flags.Bool("dry-run", false, "log the changes without making them")
 	showVersion := flags.Bool("version", false, "print the version and exit")
 
 	if err := flags.Parse(args); err != nil {
@@ -65,8 +74,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		logger.Error("load config", "error", err)
 		return exitFailure
 	}
-	logger.Info("config loaded", "path", *configPath, "records", len(cfg.Records))
 
-	logger.Error("update records", "error", errNotImplemented)
-	return exitFailure
+	updater.Logger = logger
+	updater.DryRun = *dryRun
+	if failed := updater.Run(ctx, cfg.Records); failed > 0 {
+		logger.Error("some records are not up to date", "failed", failed, "records", len(cfg.Records))
+		return exitFailure
+	}
+	return exitOK
 }
