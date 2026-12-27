@@ -69,13 +69,13 @@ func (u *Updater) update(ctx context.Context, logger *slog.Logger, record config
 	}
 
 	zone := record.Zone + "."
-	unchecked := u.checkAuthority(ctx, logger, p, zone)
-	if errors.Is(unchecked, errServedElsewhere) {
-		return unchecked
+	authorityErr := u.checkAuthority(ctx, logger, p, zone)
+	if errors.Is(authorityErr, errServedElsewhere) {
+		return authorityErr
 	}
 	// Without an answer the record is still updated, but the run fails: a check
 	// that never works must not go unnoticed.
-	return errors.Join(unchecked, u.match(ctx, logger, p, zone, record, addr))
+	return errors.Join(authorityErr, u.match(ctx, logger, p, zone, record, addr))
 }
 
 // match makes the record at the provider match the address.
