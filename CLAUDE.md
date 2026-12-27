@@ -1,0 +1,105 @@
+# CLAUDE.md
+
+Guidance for Claude Code (claude.ai/code) when working in this repository.
+
+## Purpose
+
+waymark keeps DNS records pointed at a host's current address. It is a
+one-shot command: a systemd timer starts it, it makes the records match the
+address, and it exits. It is not a daemon.
+
+It replaces a cron shell script that failed silently in two ways, and both are
+requirements here:
+
+- It kept updating a DNS provider the domain no longer used. waymark must
+  detect when the configured provider is not authoritative for the zone (compare
+  the zone's public NS records) and report it.
+- It cached the new address even when the update failed, so it never retried.
+  waymark compares against the live record and never treats a local cache as
+  the truth.
+
+## Status
+
+Not scaffolded yet: this repository holds only `LICENSE` and this file. The
+design below is the starting point, not a description of existing code.
+
+## Decisions
+
+- **License:** GPLv3. Put `SPDX-License-Identifier: GPL-3.0-only` in source files.
+- **Stack:** Go, built as a single static binary (`CGO_ENABLED=0`).
+- **Module:** `github.com/joncbenderkh/waymark`
+- **Initial version:** `0.1.0`
+- **Repository:** public. Never commit tokens, zone IDs, real hostnames or
+  addresses; use `host.example.com` and the documentation ranges
+  (`192.0.2.0/24`, `2001:db8::/32`) in examples and tests.
+
+## Design
+
+### Providers
+
+- Build on [libdns](https://github.com/libdns/libdns). Core code depends only on
+  its `RecordGetter` and `RecordSetter` interfaces, never on a concrete provider.
+- Cloudflare (`github.com/libdns/cloudflare`) ships first. Route 53
+  (`github.com/libdns/route53`) is the expected second provider.
+- A registry maps the provider name in the config to a constructor. Adding a
+  provider means one new file and one registry entry, with no change to core code.
+- `SetRecords` replaces every record with the same name and type. Touch only the
+  configured names and types.
+- Check how each provider treats settings such as TTL and Cloudflare's proxied
+  flag before relying on them; an update must not silently change them.
+
+### Address sources
+
+- `interface`: the address of a named network interface. This is the primary use
+  case, including private LAN addresses, so private ranges are valid.
+- `public`: the address seen by an external service, for hosts behind NAT.
+- Read interfaces through Go's `net` package; do not shell out to `ip`.
+- Skip loopback and link-local addresses. Support A first and keep the types
+  ready for AAAA.
+- If no valid address is found, leave DNS unchanged and exit non-zero.
+
+### Configuration and secrets
+
+- A config file lists the records: name, zone, type, TTL, provider and source.
+- Credentials never go in that file. Read them from systemd credentials
+  (`LoadCredential=`, `$CREDENTIALS_DIRECTORY`), with environment variables as
+  the fallback. Never log them.
+- Document the least privilege needed: for Cloudflare, an API token limited to
+  the one zone.
+
+### Behavior
+
+- Idempotent: when the live record already matches, make no write.
+- Query the provider's API for the current value, not a caching resolver.
+- `--dry-run` prints the intended change without writing.
+- Any failure exits non-zero so systemd marks the unit failed. One record's
+  failure must not stop the others.
+- Log with `log/slog` to stderr; the journal stores it. No log files.
+
+### systemd
+
+- Ship `waymark.service` (`Type=oneshot`, sandboxed, `DynamicUser=yes`) and
+  `waymark.timer` (`OnBootSec=`, `OnUnitActiveSec=`, `RandomizedDelaySec=`).
+- Order the service after `network-online.target`.
+
+## Testing
+
+- Test core logic against an in-memory fake of the libdns interfaces. Tests must
+  not need network access or real credentials.
+- Cover at least: unchanged address, changed address, missing record, failed
+  update followed by a retry, no valid address, and a provider that is not
+  authoritative for the zone.
+
+## Commands
+
+None yet. Record the build, test and lint commands here when scaffolding.
+
+## Workflow
+
+- `main` is protected. Every change goes on a branch in its own worktree beside
+  `main/`, and lands through a pull request.
+- Commits use `<type>(<scope>): <subject>`, imperative, 50 characters or fewer.
+- Issues live in cairn, project `WAYMARK`, reached through the `cairn` MCP server.
+  Do not open GitHub issues or use GitHub closing keywords. Name the issue in the
+  branch (`waymark-3-short-name`) and link it in the PR body. The workspace id,
+  link format and workflow are in `~/projects/CLAUDE.md`.
