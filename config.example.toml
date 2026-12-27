@@ -1,0 +1,18 @@
+# waymark configuration. Credentials never go in this file.
+
+[[records]]
+name = "host"            # relative to the zone; "@" is the zone itself
+zone = "example.com"
+type = "A"
+ttl = "5m"               # optional; leave it out to keep the record's current TTL
+provider = "cloudflare"
+source = { kind = "interface", interface = "eth0" }
+
+# For a host behind NAT, use the address an external service sees:
+#
+# [[records]]
+# name = "@"
+# zone = "example.com"
+# type = "A"
+# provider = "cloudflare"
+# source = { kind = "public" }
