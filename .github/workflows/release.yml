@@ -42,14 +42,15 @@ jobs:
           fi
       - name: Test
         run: go test ./...
-      - name: Build static binaries
+      - name: Build static binaries and add the systemd units
         run: |
           mkdir dist
           for arch in amd64 arm64; do
             GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/waymark-linux-$arch" .
           done
+          cp systemd/waymark.service systemd/waymark.timer dist/
           cd dist
-          sha256sum waymark-* > SHA256SUMS
+          sha256sum waymark* > SHA256SUMS
       - name: Collect the licenses of waymark and the code linked into it
         run: |
           cp LICENSE dist/LICENSE
