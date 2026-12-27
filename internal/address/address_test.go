@@ -3,6 +3,7 @@
 package address
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -35,7 +36,7 @@ func TestFirstUsable(t *testing.T) {
 				}
 				addrs = append(addrs, &net.IPNet{IP: ip, Mask: network.Mask})
 			}
-			got, err := firstUsable(addrs)
+			got, err := firstUsable(net.FlagUp, addrs)
 			if tt.want == "" {
 				if err == nil {
 					t.Errorf("got %s, want an error", got)
@@ -46,6 +47,25 @@ func TestFirstUsable(t *testing.T) {
 				t.Errorf("got %s, %v; want %s", got, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestFirstUsableRejectsInterfaceThatIsDown(t *testing.T) {
+	addrs := []net.Addr{&net.IPNet{IP: net.IPv4(192, 0, 2, 7), Mask: net.CIDRMask(24, 32)}}
+	if got, err := firstUsable(net.FlagBroadcast, addrs); err == nil {
+		t.Errorf("got %s, want an error", got)
+	}
+}
+
+func TestPublicClientConnectsDirectlyOverIPv4(t *testing.T) {
+	transport := publicClient().Transport.(*http.Transport)
+	if transport.Proxy != nil {
+		t.Error("the client may use a proxy, whose address the service would see")
+	}
+	conn, err := transport.DialContext(t.Context(), "tcp", "[::1]:9")
+	var wrongFamily *net.AddrError
+	if !errors.As(err, &wrongFamily) {
+		t.Errorf("dialing an IPv6 address: %v, %v; want it refused as unsuitable", conn, err)
 	}
 }
 
@@ -67,6 +87,12 @@ func TestFromPublic(t *testing.T) {
 		{"server error", http.StatusBadGateway, "192.0.2.7", ""},
 		{"not an address", http.StatusOK, "<html>sign in</html>", ""},
 		{"private address", http.StatusOK, "10.0.0.1", ""},
+		{"this-network address", http.StatusOK, "0.1.2.3", ""},
+		{"carrier-grade NAT address", http.StatusOK, "100.64.0.1", ""},
+		{"protocol assignment address", http.StatusOK, "192.0.0.8", ""},
+		{"retired relay address", http.StatusOK, "192.88.99.2", ""},
+		{"benchmarking address", http.StatusOK, "198.19.0.1", ""},
+		{"reserved address", http.StatusOK, "240.0.0.1", ""},
 		{"IPv6 address", http.StatusOK, "2001:db8::1", ""},
 		{"empty answer", http.StatusOK, "", ""},
 	}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/joncbenderkh/waymark/internal/config"
@@ -18,6 +19,17 @@ import (
 
 // publicURL answers with the caller's address as plain text.
 const publicURL = "https://api.ipify.org"
+
+// notPublic lists the ranges, beyond those netip knows, that are not reachable
+// over the internet. The documentation ranges are left out: tests use them.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),  // carrier-grade NAT
+	netip.MustParsePrefix("192.0.0.0/24"),   // protocol assignments, shared anycast services included
+	netip.MustParsePrefix("192.88.99.0/24"), // retired 6to4 relays
+	netip.MustParsePrefix("198.18.0.0/15"),  // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
 
 // maxPublicResponse is far more than any address needs.
 const maxPublicResponse = 256
@@ -39,14 +51,11 @@ func fromInterface(name string) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("interface %s: %w", name, err)
 	}
-	if iface.Flags&net.FlagUp == 0 {
-		return netip.Addr{}, fmt.Errorf("interface %s is down", name)
-	}
 	addrs, err := iface.Addrs()
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("interface %s: %w", name, err)
 	}
-	addr, err := firstUsable(addrs)
+	addr, err := firstUsable(iface.Flags, addrs)
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("interface %s: %w", name, err)
 	}
@@ -54,8 +63,12 @@ func fromInterface(name string) (netip.Addr, error) {
 }
 
 // firstUsable returns the first address other hosts can reach. Private ranges
-// count: a record may point at a LAN address on purpose.
-func firstUsable(addrs []net.Addr) (netip.Addr, error) {
+// count: a record may point at a LAN address on purpose. An interface that is
+// down can still have an address, but not a current one.
+func firstUsable(flags net.Flags, addrs []net.Addr) (netip.Addr, error) {
+	if flags&net.FlagUp == 0 {
+		return netip.Addr{}, errors.New("the interface is down")
+	}
 	for _, a := range addrs {
 		prefix, err := netip.ParsePrefix(a.String())
 		if err != nil {
@@ -106,8 +119,13 @@ func fromPublic(ctx context.Context, client *http.Client, url string) (addr neti
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("%s did not answer with an address: %w", url, err)
 	}
-	if !addr.Is4() || !addr.IsGlobalUnicast() || addr.IsPrivate() {
+	if !isPublic(addr) {
 		return netip.Addr{}, fmt.Errorf("%s answered %s, which is not a public IPv4 address", url, addr)
 	}
 	return addr, nil
+}
+
+func isPublic(addr netip.Addr) bool {
+	return addr.Is4() && addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
