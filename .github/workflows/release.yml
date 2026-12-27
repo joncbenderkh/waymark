@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Unlike the default shell, "bash" also sets pipefail.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: "1.27.x"  # keep equal to ci.yml
+          check-latest: true
+          cache: false
+      - name: Check that the tag matches the version in the source
+        run: |
+          version="$(go run . --version)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+      - name: Test
+        run: go test ./...
+      - name: Build static binaries
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/waymark-linux-$arch" .
+          done
+          cd dist
+          sha256sum waymark-* > SHA256SUMS
+      - name: Collect the licenses of waymark and the code linked into it
+        run: |
+          cp LICENSE dist/LICENSE
+          {
+            echo "=== Go standard library and runtime"
+            cat "$(go env GOROOT)/LICENSE"
+          } > dist/THIRD_PARTY_LICENSES
+          go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . | sort -u > modules.txt
+          while read -r path version dir; do
+            files="$(find "$dir" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)"
+            if [ -z "$files" ]; then
+              echo "::error::no license file found for $path"
+              exit 1
+            fi
+            printf '\n=== %s %s\n' "$path" "$version" >> dist/THIRD_PARTY_LICENSES
+            while read -r file; do cat "$file" >> dist/THIRD_PARTY_LICENSES; done <<< "$files"
+          done < modules.txt
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
