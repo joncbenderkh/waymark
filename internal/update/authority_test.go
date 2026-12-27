@@ -40,7 +40,7 @@ func TestRunChecksWhoServesTheZone(t *testing.T) {
 		wantFailed  int
 		wantLog     string
 	}{
-		{name: "same name servers", public: []string{"NS2.example.net.", "ns1.example.net."}, assigned: nameServers, wantWrites: 1, wantLog: "msg=updated"},
+		{name: "same name servers", public: []string{"NS2.example.net.", "NS1.example.net."}, assigned: nameServers, wantWrites: 1, wantLog: "msg=updated"},
 		{name: "served elsewhere", public: []string{"ns1.example.org."}, assigned: nameServers, wantFailed: 1, wantLog: "public name servers are ns1.example.org, the provider's are ns1.example.net, ns2.example.net"},
 		{name: "served by several providers", public: []string{"ns1.example.net.", "ns1.example.org."}, assigned: nameServers, wantWrites: 1, wantLog: "nameservers=ns1.example.org"},
 		{name: "lookup fails", publicErr: broken, assigned: nameServers, wantWrites: 1, wantFailed: 1, wantLog: "look up the zone's name servers: broken"},
@@ -80,6 +80,20 @@ func TestRunFailsUnchangedRecordServedElsewhere(t *testing.T) {
 	u.NameServers = func(context.Context, string) ([]string, error) { return []string{"ns1.example.org"}, nil }
 	if failed := u.Run(t.Context(), []config.Record{record("host", nil)}); failed != 1 {
 		t.Errorf("failed = %d, want 1", failed)
+	}
+}
+
+func TestDryRunFailsWhenServedElsewhere(t *testing.T) {
+	f := &fakeProvider{records: []libdns.RR{a("host", oldAddress, time.Hour)}}
+	var log bytes.Buffer
+	u := updater(f, &log)
+	u.DryRun = true
+	u.NameServers = func(context.Context, string) ([]string, error) { return []string{"ns1.example.org"}, nil }
+	if failed := u.Run(t.Context(), []config.Record{record("host", nil)}); failed != 1 {
+		t.Errorf("failed = %d, want 1", failed)
+	}
+	if strings.Contains(log.String(), "would update") {
+		t.Errorf("log = %s, want no planned update", &log)
 	}
 }
 
