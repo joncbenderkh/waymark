@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -18,6 +19,8 @@ import (
 type Provider interface {
 	libdns.RecordGetter
 	libdns.RecordSetter
+	// NameServers returns the name servers the provider assigned to the zone.
+	NameServers(ctx context.Context, zone string) ([]string, error)
 }
 
 var constructors = map[string]func(credential.Lookup) (Provider, error){

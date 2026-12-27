@@ -76,6 +76,10 @@ source = { kind = "public" }
 // countingProvider has an empty zone and counts the writes to it.
 type countingProvider struct{ writes int }
 
+func (*countingProvider) NameServers(context.Context, string) ([]string, error) {
+	return []string{"ns1.example.net"}, nil
+}
+
 func (*countingProvider) GetRecords(context.Context, string) ([]libdns.Record, error) {
 	return nil, nil
 }
@@ -100,6 +104,7 @@ func TestRunWritesOnlyWithoutDryRun(t *testing.T) {
 			Address: func(context.Context, config.Source) (netip.Addr, error) {
 				return netip.MustParseAddr("192.0.2.1"), nil
 			},
+			NameServers: p.NameServers,
 		}
 		var stderr bytes.Buffer
 		if code := run(t.Context(), updater, tt.args, &stderr, &stderr); code != exitOK {

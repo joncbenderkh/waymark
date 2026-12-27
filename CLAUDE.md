@@ -21,8 +21,7 @@ requirements here:
 ## Status
 
 The command updates A records through Cloudflare. The design below also covers
-parts that do not exist yet: the check that the provider is authoritative for
-the zone, the systemd units, and Route 53.
+parts that do not exist yet: the systemd units and Route 53.
 
 - `main.go`: flags, exit codes and the `version` constant.
 - `internal/config`: the config file's types, loading and validation.
@@ -54,6 +53,12 @@ the zone, the systemd units, and Route 53.
   provider means one new file and one registry entry, with no change to core code.
 - `SetRecords` replaces every record with the same name and type. Touch only the
   configured names and types.
+- Each provider also reports the name servers it assigned to a zone. Core code
+  compares them with the zone's public NS records (`internal/update/authority.go`):
+  - No match: the zone is served elsewhere. Do not write; fail.
+  - Some match: update, and warn about the others.
+  - The check itself fails: update anyway, but fail the run, so that a check that
+    never works is noticed.
 - Check how each provider treats settings such as TTL and Cloudflare's proxied
   flag before relying on them; an update must not silently change them.
 - Cloudflare: the libdns package lists the whole zone and fails on any record it

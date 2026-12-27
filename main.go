@@ -35,7 +35,8 @@ func main() {
 		Provider: update.Once(func(name string) (provider.Provider, error) {
 			return provider.New(name, credential.Get)
 		}),
-		Address: address.Lookup,
+		Address:     address.Lookup,
+		NameServers: update.LookupNameServers,
 	}
 	os.Exit(run(context.Background(), updater, os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -78,7 +79,7 @@ func run(ctx context.Context, updater update.Updater, args []string, stdout, std
 	updater.Logger = logger
 	updater.DryRun = *dryRun
 	if failed := updater.Run(ctx, cfg.Records); failed > 0 {
-		logger.Error("some records are not up to date", "failed", failed, "records", len(cfg.Records))
+		logger.Error("some records failed", "failed", failed, "records", len(cfg.Records))
 		return exitFailure
 	}
 	return exitOK
