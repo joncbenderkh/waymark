@@ -99,4 +99,7 @@ None yet. Record the build, test and lint commands here when scaffolding.
 - `main` is protected. Every change goes on a branch in its own worktree beside
   `main/`, and lands through a pull request.
 - Commits use `<type>(<scope>): <subject>`, imperative, 50 characters or fewer.
-- Issues are tracked in GitHub Issues.
+- Issues live in cairn, project `WAYMARK`, reached through the `cairn` MCP server.
+  Do not open GitHub issues or use GitHub closing keywords. Name the issue in the
+  branch (`waymark-3-short-name`) and link it in the PR body. The workspace id,
+  link format and workflow are in `~/projects/CLAUDE.md`.
