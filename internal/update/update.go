@@ -5,6 +5,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -27,7 +28,9 @@ const recordTimeout = 30 * time.Second
 type Updater struct {
 	Provider func(name string) (provider.Provider, error)
 	Address  func(ctx context.Context, source config.Source) (netip.Addr, error)
-	Logger   *slog.Logger
+	// NameServers returns the zone's public name servers.
+	NameServers func(ctx context.Context, zone string) ([]string, error)
+	Logger      *slog.Logger
 	// DryRun logs the changes without making them.
 	DryRun bool
 }
@@ -39,7 +42,7 @@ func (u *Updater) Run(ctx context.Context, records []config.Record) int {
 	for _, record := range records {
 		logger := u.Logger.With("record", libdns.AbsoluteName(record.Name, record.Zone), "type", record.Type)
 		if err := u.update(ctx, logger, record); err != nil {
-			logger.Error("update failed", "error", err)
+			logger.Error("record failed", "error", err)
 			failed++
 		}
 	}
@@ -66,6 +69,17 @@ func (u *Updater) update(ctx context.Context, logger *slog.Logger, record config
 	}
 
 	zone := record.Zone + "."
+	authorityErr := u.checkAuthority(ctx, logger, p, zone)
+	if errors.Is(authorityErr, errServedElsewhere) {
+		return authorityErr
+	}
+	// Without an answer the record is still updated, but the run fails: a check
+	// that never works must not go unnoticed.
+	return errors.Join(authorityErr, u.match(ctx, logger, p, zone, record, addr))
+}
+
+// match makes the record at the provider match the address.
+func (u *Updater) match(ctx context.Context, logger *slog.Logger, p provider.Provider, zone string, record config.Record, addr netip.Addr) error {
 	all, err := p.GetRecords(ctx, zone)
 	if err != nil {
 		return fmt.Errorf("read live records: %w", err)

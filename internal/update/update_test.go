@@ -34,6 +34,12 @@ type fakeProvider struct {
 	fixedTTL time.Duration
 }
 
+var nameServers = []string{"ns1.example.net", "ns2.example.net"}
+
+func (*fakeProvider) NameServers(context.Context, string) ([]string, error) {
+	return nameServers, nil
+}
+
 func (f *fakeProvider) GetRecords(_ context.Context, zone string) ([]libdns.Record, error) {
 	if zone != "example.com." {
 		return nil, errors.New("unknown zone " + zone)
@@ -89,7 +95,8 @@ func updater(f *fakeProvider, log *bytes.Buffer) *Updater {
 		Address: func(context.Context, config.Source) (netip.Addr, error) {
 			return netip.MustParseAddr(newAddress), nil
 		},
-		Logger: slog.New(slog.NewTextHandler(log, nil)),
+		NameServers: func(context.Context, string) ([]string, error) { return nameServers, nil },
+		Logger:      slog.New(slog.NewTextHandler(log, nil)),
 	}
 }
 
@@ -191,7 +198,7 @@ func TestRunContinuesAfterFailure(t *testing.T) {
 	}
 }
 
-type crashingProvider struct{ provider.Provider }
+type crashingProvider struct{ *fakeProvider }
 
 func (crashingProvider) GetRecords(context.Context, string) ([]libdns.Record, error) {
 	panic("divide by zero")
@@ -203,7 +210,7 @@ func TestRunContinuesAfterCrash(t *testing.T) {
 	u := updater(f, &log)
 	u.Provider = func(name string) (provider.Provider, error) {
 		if name == "crashing" {
-			return crashingProvider{}, nil
+			return crashingProvider{f}, nil
 		}
 		return f, nil
 	}

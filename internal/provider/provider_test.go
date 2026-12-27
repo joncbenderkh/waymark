@@ -9,11 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/libdns/cloudflare"
 	"github.com/libdns/libdns"
 )
 
@@ -61,7 +61,10 @@ func (api *cloudflareAPI) Do(req *http.Request) (*http.Response, error) {
 		if req.URL.Query().Has("type") {
 			api.t.Errorf("zone lookup %s has a record type", req.URL)
 		}
-		result = `[{"id":"z1","name":"example.com"}]`
+		if name := strings.TrimSuffix(req.URL.Query().Get("name"), "."); name != "example.com" {
+			api.t.Errorf("zone lookup for %q", name)
+		}
+		result = `[{"id":"z1","name":"example.com","name_servers":["a.ns.example.net","b.ns.example.net"],"vanity_name_servers":["ns1.example.com"]}]`
 	default:
 		found := make([]string, len(api.live))
 		for i, address := range api.live {
@@ -87,11 +90,11 @@ func newTestCloudflare(t *testing.T, live ...string) (Provider, *cloudflareAPI) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := p.(*cloudflare.Provider).HTTPClient.(cloudflareClient); !ok {
+	if _, ok := p.(*cloudflareProvider).HTTPClient.(cloudflareClient); !ok {
 		t.Error("the provider does not use cloudflareClient")
 	}
 	api := &cloudflareAPI{t: t, live: live}
-	p.(*cloudflare.Provider).HTTPClient = cloudflareClient{api}
+	p.(*cloudflareProvider).HTTPClient = cloudflareClient{api}
 	return p, api
 }
 
@@ -183,11 +186,31 @@ func TestCloudflareReportsErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p, _ := newTestCloudflare(t)
-			p.(*cloudflare.Provider).HTTPClient = cloudflareClient{tt.response}
+			p.(*cloudflareProvider).HTTPClient = cloudflareClient{tt.response}
 			_, err := p.GetRecords(t.Context(), "example.com.")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want %q", err, tt.want)
 			}
+			_, err = p.NameServers(t.Context(), "example.com.")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("NameServers: error = %v, want %q", err, tt.want)
+			}
 		})
+	}
+}
+
+func TestCloudflareNameServers(t *testing.T) {
+	p, _ := newTestCloudflare(t)
+	got, err := p.NameServers(t.Context(), "example.com.")
+	if want := []string{"a.ns.example.net", "b.ns.example.net", "ns1.example.com"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+}
+
+func TestCloudflareNameServersReportsMissingZone(t *testing.T) {
+	p, _ := newTestCloudflare(t)
+	p.(*cloudflareProvider).HTTPClient = fixedResponse{http.StatusOK, "application/json", `{"success":true,"result":[]}`}
+	if got, err := p.NameServers(t.Context(), "example.com."); err == nil {
+		t.Errorf("got %v, want an error", got)
 	}
 }
