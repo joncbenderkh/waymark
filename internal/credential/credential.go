@@ -17,7 +17,7 @@ import (
 type Lookup func(name string) (string, error)
 
 // Get reads the file called name in $CREDENTIALS_DIRECTORY, which systemd sets
-// for LoadCredential=. Without that file it reads the environment variable with
+// for ImportCredential=. Without that file it reads the environment variable with
 // the same name in upper case: "cloudflare-api-token" becomes
 // CLOUDFLARE_API_TOKEN.
 func Get(name string) (string, error) {

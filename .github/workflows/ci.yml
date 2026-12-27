@@ -23,6 +23,11 @@ jobs:
         run: go build -trimpath -o waymark .
       - name: Test
         run: go test ./...
+      - name: Verify the systemd units
+        run: |
+          sudo install -m 0755 waymark /usr/local/bin/waymark  # ExecStart= must exist
+          # Without the option, a misspelled setting is only a warning.
+          systemd-analyze verify --recursive-errors=no systemd/waymark.service systemd/waymark.timer
       - name: Lint
         uses: golangci/golangci-lint-action@v10.0.0  # no floating v10 tag
         with:

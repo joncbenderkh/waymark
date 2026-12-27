@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[Unit]
+Description=Regularly point DNS records at this host's current address
+Documentation=https://github.com/joncbenderkh/waymark
+
+[Timer]
+OnBootSec=1min
+# Counts from the last start, whether or not that run succeeded.
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
