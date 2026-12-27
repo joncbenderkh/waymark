@@ -67,7 +67,8 @@ parts that do not exist yet.
 
 - A TOML config file (default `/etc/waymark/config.toml`) lists the records:
   name, zone, type, TTL, provider and source. Names are relative to the zone, as
-  in libdns. A missing TTL means the record's current TTL is kept.
+  in libdns. A TTL is a duration string such as `"5m"`; a missing one means the
+  record's current TTL is kept.
 - Credentials never go in that file. Read them from systemd credentials
   (`LoadCredential=`, `$CREDENTIALS_DIRECTORY`), with environment variables as
   the fallback. Never log them.
@@ -102,11 +103,15 @@ parts that do not exist yet.
 ```sh
 CGO_ENABLED=0 go build -trimpath -o waymark .   # build
 go test ./...                                   # test
-golangci-lint run                               # lint (v2)
+golangci-lint run                               # lint (v2.16 or later)
 ```
 
-CI runs the same three. To release, set `version` in `main.go`, merge, then push
-the matching tag (`v0.1.0`); the release workflow refuses a tag that differs.
+CI runs the same three. Both workflows pin the Go minor version: bump them
+together, along with golangci-lint in `ci.yml`.
+
+To release, set `version` in `main.go`, merge, then push the matching tag
+(`v0.1.0`); the release workflow refuses a tag that differs or a commit that is
+not on `main`.
 
 ## Workflow
 
