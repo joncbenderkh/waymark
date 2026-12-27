@@ -8,7 +8,8 @@ name = "host"            # relative to the zone; "@" is the zone itself
 zone = "example.com"
 type = "A"
 ttl = "5m"               # a duration string; leave it out to keep the current TTL
-                         # and for records proxied by Cloudflare
+                         # and for records proxied by Cloudflare, where
+                         # "1s" stands for an automatic TTL
 provider = "cloudflare"
 source = { kind = "interface", interface = "eth0" }
 

@@ -56,9 +56,13 @@ the zone, the systemd units, and Route 53.
   configured names and types.
 - Check how each provider treats settings such as TTL and Cloudflare's proxied
   flag before relying on them; an update must not silently change them.
+- Cloudflare: the libdns package lists the whole zone and fails on any record it
+  cannot parse, so `internal/provider/cloudflare.go` limits listings to A
+  records. Extend that filter when adding AAAA.
 - Cloudflare: updates leave out the proxied flag, so it stays as it is; a test
-  guards this. Proxied records always have an automatic TTL, so a configured TTL
-  can never be met there and waymark reports a failure.
+  guards this. Cloudflare writes an automatic TTL as 1 second, and proxied records
+  always have it: any other configured TTL cannot be met there, and waymark
+  reports a failure.
 
 ### Address sources
 
